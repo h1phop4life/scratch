@@ -1,0 +1,28 @@
+name: Build DualScratch VST3
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64
+
+      - name: Build VST3 & Standalone
+        run: cmake --build build --config Release --parallel
+
+      - name: Upload VST3 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DualScratchVST-Windows
+          path: |
+            build/DualScratchVST_artefacts/Release/VST3/DualScratchVST.vst3
+            build/DualScratchVST_artefacts/Release/Standalone/DualScratchVST.exe
