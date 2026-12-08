@@ -6,6 +6,28 @@ import java.util.concurrent.CopyOnWriteArraySet
 
 class ScratchUsbMidiService : MidiDeviceService() {
 
+    private val virtualInputReceiver = object : MidiReceiver() {
+        override fun onSend(msg: ByteArray?, offset: Int, count: Int, timestamp: Long) {
+            // Bilgisayardan (DAW / VST3) cihaza gelen MIDI mesajları gerekirse buradan okunur
+        }
+    }
+
+    override fun onGetInputPortReceivers(): Array<MidiReceiver> {
+        return arrayOf(virtualInputReceiver)
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        outputPortReceivers?.let { ports ->
+            receivers.addAll(ports)
+        }
+    }
+
+    override fun onDestroy() {
+        receivers.clear()
+        super.onDestroy()
+    }
+
     companion object {
         private val receivers = CopyOnWriteArraySet<MidiReceiver>()
 
@@ -17,28 +39,5 @@ class ScratchUsbMidiService : MidiDeviceService() {
                 }
             }
         }
-    }
-
-    override fun onGetInputProcessors(): Array<MidiReceiver> {
-        return arrayOf(object : MidiReceiver() {
-            override fun onSend(msg: ByteArray?, offset: Int, count: Int, timestamp: Long) {
-                // PC -> Android MIDI feedback gerekirse buradan işlenebilir
-            }
-        })
-    }
-
-    override fun onCreate() {
-        super.onCreate()
-        // Host (PC) uygulamalarının okuyacağı output port'ları MidiDeviceService üzerinden açılır
-        outputPortReceivers?.let { ports ->
-            for (p in ports) {
-                receivers.add(p)
-            }
-        }
-    }
-
-    override fun onDestroy() {
-        receivers.clear()
-        super.onDestroy()
     }
 }
