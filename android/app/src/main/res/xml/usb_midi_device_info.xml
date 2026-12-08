@@ -5,6 +5,6 @@
         manufacturer="ScratchLab"
         product="DualScratch Controller"
         protocol="0">
-        <input-port name="Control Out" />
+        <output-port name="Scratch Control" />
     </device>
 </devices>
