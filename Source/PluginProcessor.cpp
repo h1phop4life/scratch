@@ -76,10 +76,51 @@ bool DualScratchAudioProcessor::loadSampleForDeck(int deckIndex, const juce::Fil
     return true;
 }
 
-void DualScratchAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void DualScratchAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
 {
     juce::ScopedNoDenormals noDenormals;
     buffer.clear();
+
+    // USB MIDI veya DAW MIDI mesajlarını işle
+    for (const auto metadata : midiMessages)
+    {
+        const auto msg = metadata.getMessage();
+        int ch = msg.getChannel() - 1; // JUCE 1-based kanal -> 0-based
+
+        if (msg.isPitchWheel())
+        {
+            int bend14 = msg.getPitchWheelValue(); // 0..16383, merkez 8192
+            float norm = (static_cast<float>(bend14) - 8192.0f) / 8191.0f;
+            float deltaRad = norm * 0.35f;
+
+            if (ch == 0) deckA.pushScratchDelta(deltaRad, true);
+            else if (ch == 1) deckB.pushScratchDelta(deltaRad, true);
+        }
+        else if (msg.isController())
+        {
+            int cc = msg.getControllerNumber();
+            int val = msg.getControllerValue();
+
+            if (cc == 1) // Touch / Release
+            {
+                bool touched = val >= 64;
+                if (ch == 0) deckA.pushScratchDelta(0.0f, touched);
+                else if (ch == 1) deckB.pushScratchDelta(0.0f, touched);
+            }
+            else if (cc == 2 && ch == 0) // Crossfader
+            {
+                if (auto* xfadeParam = apvts.getParameter("crossfader"))
+                    xfadeParam->setValueNotifyingHost(static_cast<float>(val) / 127.0f);
+            }
+            else if (cc == 10) // Transport (<, ||, >)
+            {
+                ScratchDeck& targetDeck = (ch == 1) ? deckB : deckA;
+                if (val == 1) targetDeck.setTransport(-1);
+                else if (val == 2) targetDeck.setTransport(0);
+                else if (val == 3) targetDeck.setTransport(1);
+            }
+        }
+    }
 
     auto readDeckParams = [&](const juce::String& prefix) -> ScratchDeck::Parameters
     {
