@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<devices>
+    <device
+        name="DualScratch USB MIDI"
+        manufacturer="ScratchLab"
+        product="DualScratch Controller"
+        protocol="0">
+        <input-port name="Control Out" />
+    </device>
+</devices>
