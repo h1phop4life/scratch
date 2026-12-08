@@ -1,6 +1,14 @@
 package com.scratchlab.client
 
+import android.content.Context
+import android.media.midi.MidiDevice
+import android.media.midi.MidiDeviceInfo
+import android.media.midi.MidiInputPort
+import android.media.midi.MidiManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
@@ -35,37 +43,105 @@ private const val TRANSPORT_PAUSE = 2
 private const val TRANSPORT_FWD = 3
 
 object UsbMidiSender {
+    private const val TAG = "UsbMidiSender"
+    private var midiManager: MidiManager? = null
+    private val main = Handler(Looper.getMainLooper())
+
+    @Volatile private var device: MidiDevice? = null
+    @Volatile private var port: MidiInputPort? = null
+    private var openingId = -1
+
+    private val callback = object : MidiManager.DeviceCallback() {
+        override fun onDeviceAdded(info: MidiDeviceInfo) = tryOpen(info)
+        override fun onDeviceRemoved(info: MidiDeviceInfo) {
+            if (device?.info?.id == info.id) close()
+        }
+    }
+
+    fun init(context: Context) {
+        val mm = context.getSystemService(MidiManager::class.java) ?: return
+        midiManager = mm
+        mm.registerDeviceCallback(callback, main)
+        mm.devices.forEach {
+            Log.d(TAG, "MIDI device: type=${it.type} in=${it.inputPortCount} props=${it.properties}")
+            tryOpen(it)
+        }
+    }
+
+    fun close() {
+        try { port?.close() } catch (_: Exception) {}
+        try { device?.close() } catch (_: Exception) {}
+        port = null
+        device = null
+        openingId = -1
+    }
+
+    // Telefon USB peripheral modundayken sistemin actigi cihaz: TYPE_USB ve USB_DEVICE property'si yok
+    private fun isPeripheral(info: MidiDeviceInfo): Boolean {
+        if (info.type != MidiDeviceInfo.TYPE_USB || info.inputPortCount < 1) return false
+        val name = info.properties.getString(MidiDeviceInfo.PROPERTY_NAME) ?: ""
+        return !info.properties.containsKey(MidiDeviceInfo.PROPERTY_USB_DEVICE) ||
+            name.contains("Peripheral", ignoreCase = true)
+    }
+
+    @Synchronized
+    private fun tryOpen(info: MidiDeviceInfo) {
+        if (port != null || openingId == info.id || !isPeripheral(info)) return
+        openingId = info.id
+        midiManager?.openDevice(info, MidiManager.OnDeviceOpenedListener { dev ->
+            val p = dev?.openInputPort(0)
+            if (dev != null && p != null) {
+                device = dev
+                port = p
+                Log.d(TAG, "USB MIDI port acik")
+            } else {
+                dev?.close()
+                openingId = -1
+                Log.w(TAG, "Port acilamadi")
+            }
+        }, main)
+    }
+
+    private fun send(bytes: ByteArray) {
+        try {
+            port?.send(bytes, 0, bytes.size)
+        } catch (e: Exception) {
+            Log.w(TAG, "send fail", e)
+        }
+    }
+
     fun sendPitchBend(channel: Int, deltaRad: Float) {
         val ch = channel.coerceIn(0, 15)
-        // deltaRad [-0.35, +0.35] aralığını 14-bit [0, 16383] (merkez 8192) değerine çevir
+        // deltaRad [-0.35, +0.35] araligini 14-bit [0, 16383] (merkez 8192) degerine cevir
         val norm = (deltaRad / 0.35f).coerceIn(-1f, 1f)
         val bend14 = ((norm * 8191f) + 8192f).toInt().coerceIn(0, 16383)
         val lsb = (bend14 and 0x7F).toByte()
         val msb = ((bend14 shr 7) and 0x7F).toByte()
-        ScratchUsbMidiService.sendMidi(byteArrayOf((0xE0 or ch).toByte(), lsb, msb))
+        send(byteArrayOf((0xE0 or ch).toByte(), lsb, msb))
     }
 
     fun sendTouch(channel: Int, touched: Boolean) {
         val ch = channel.coerceIn(0, 15)
         val val7 = if (touched) 127.toByte() else 0.toByte()
-        ScratchUsbMidiService.sendMidi(byteArrayOf((0xB0 or ch).toByte(), 1.toByte(), val7))
+        send(byteArrayOf((0xB0 or ch).toByte(), 1.toByte(), val7))
     }
 
     fun sendCrossfader(value: Float) {
         val val7 = (value.coerceIn(0f, 1f) * 127f).toInt().coerceIn(0, 127).toByte()
-        ScratchUsbMidiService.sendMidi(byteArrayOf(0xB0.toByte(), 2.toByte(), val7))
+        send(byteArrayOf(0xB0.toByte(), 2.toByte(), val7))
     }
 
     fun sendTransport(channel: Int, action: Int) {
         val ch = channel.coerceIn(0, 15)
         val val7 = action.coerceIn(0, 127).toByte()
-        ScratchUsbMidiService.sendMidi(byteArrayOf((0xB0 or ch).toByte(), 10.toByte(), val7))
+        send(byteArrayOf((0xB0 or ch).toByte(), 10.toByte(), val7))
     }
 }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        UsbMidiSender.init(applicationContext)
 
         setContent {
             var posA by remember { mutableFloatStateOf(0f) }
@@ -145,6 +221,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        UsbMidiSender.close()
+        super.onDestroy()
     }
 }
 
